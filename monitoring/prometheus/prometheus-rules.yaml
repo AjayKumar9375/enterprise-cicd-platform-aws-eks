@@ -1,0 +1,35 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: enterprise-app-alerts
+  namespace: monitoring
+  labels:
+    release: prometheus
+spec:
+  groups:
+    - name: enterprise-app.rules
+      rules:
+        - alert: EnterpriseAppDown
+          expr: max(enterprise_app_up{namespace="enterprise-app"}) != 1
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: Enterprise application is down
+            description: The enterprise application health metric has not reported healthy for more than 2 minutes.
+        - alert: EnterpriseAppHighRestartRate
+          expr: sum(increase(kube_pod_container_status_restarts_total{namespace="enterprise-app", pod=~"enterprise-app.*"}[15m])) > 3
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Enterprise application pods are restarting
+            description: More than 3 container restarts occurred in the last 15 minutes.
+        - alert: EnterpriseAppRolloutStalled
+          expr: sum(kube_deployment_status_replicas_unavailable{namespace="enterprise-app", deployment=~"enterprise-app.*"}) > 0
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: Enterprise application rollout appears stalled
+            description: One or more deployments have unavailable replicas for more than 10 minutes.

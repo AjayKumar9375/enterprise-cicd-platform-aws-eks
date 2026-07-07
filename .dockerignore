@@ -1,0 +1,13 @@
+.git
+.github
+.cache
+coverage
+dist
+docs
+helm
+monitoring
+node_modules
+npm-debug.log
+reports
+test
+*.md

@@ -1,0 +1,17 @@
+{
+  "name": "enterprise-app",
+  "version": "1.0.0",
+  "description": "Small service used to validate the CI/CD pipeline end to end.",
+  "main": "src/server.js",
+  "private": true,
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/**/*.test.js",
+    "test:unit": "node --test test/unit/**/*.test.js",
+    "test:integration": "node --test test/integration/**/*.test.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "UNLICENSED"
+}

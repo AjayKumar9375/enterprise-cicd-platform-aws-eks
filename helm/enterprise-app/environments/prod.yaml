@@ -1,0 +1,43 @@
+replicaCount: 4
+
+deployment:
+  strategy: rolling
+
+blueGreen:
+  activeSlot: blue
+  previewReplicaCount: 2
+
+canary:
+  enabled: true
+  replicaCount: 1
+  weight: 10
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+autoscaling:
+  enabled: true
+  minReplicas: 4
+  maxReplicas: 20
+  targetCPUUtilizationPercentage: 65
+  targetMemoryUtilizationPercentage: 75
+
+pdb:
+  enabled: true
+  minAvailable: 3
+
+ingress:
+  enabled: false
+  hosts:
+    - host: enterprise-app.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+
+networkPolicy:
+  enabled: true

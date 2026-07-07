@@ -1,0 +1,18 @@
+{{- if eq .Values.deployment.strategy "canary" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "enterprise-app.fullname" . }}-canary
+  labels:
+    {{- include "enterprise-app.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "enterprise-app.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: canary
+{{- end }}

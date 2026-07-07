@@ -1,0 +1,15 @@
+Release {{ .Release.Name }} deployed to namespace {{ .Release.Namespace }}.
+
+Strategy: {{ .Values.deployment.strategy }}
+Image: {{ include "enterprise-app.image" . }}
+
+Health endpoints:
+  /healthz
+  /readyz
+  /metrics
+
+Service:
+  kubectl get svc {{ include "enterprise-app.fullname" . }} -n {{ .Release.Namespace }}
+
+Rollback:
+  helm rollback {{ .Release.Name }} <revision> -n {{ .Release.Namespace }}

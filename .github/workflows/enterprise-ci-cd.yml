@@ -1,0 +1,255 @@
+name: Enterprise CI/CD Platform
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+      - "release/**"
+  pull_request:
+    branches:
+      - main
+      - develop
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        required: true
+        type: choice
+        default: dev
+        options:
+          - dev
+          - staging
+          - prod
+      deployment_strategy:
+        description: Deployment strategy
+        required: true
+        type: choice
+        default: rolling
+        options:
+          - rolling
+          - bluegreen
+          - canary
+      image_tag:
+        description: Optional image tag override
+        required: false
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+  id-token: write
+  security-events: write
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'enterprise-app' }}
+  K8S_NAMESPACE: ${{ vars.K8S_NAMESPACE || 'enterprise-app' }}
+  HELM_RELEASE: ${{ vars.HELM_RELEASE || 'enterprise-app' }}
+  HELM_CHART: helm/enterprise-app
+  SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY || 'enterprise-app' }}
+  TARGET_ENVIRONMENT: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || (github.ref == 'refs/heads/main' && 'staging' || 'dev') }}
+  DEPLOYMENT_STRATEGY: ${{ github.event_name == 'workflow_dispatch' && inputs.deployment_strategy || 'rolling' }}
+
+jobs:
+  test-and-scan:
+    name: Test and Security Scan
+    runs-on: ubuntu-latest
+    env:
+      SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js for sample application
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install sample application dependencies
+        run: npm install
+
+      - name: Run unit tests
+        run: bash scripts/run-unit-tests.sh
+
+      - name: Run integration tests
+        run: bash scripts/run-integration-tests.sh
+
+      - name: Run SonarQube scan
+        if: env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != ''
+        run: bash scripts/sonarqube-scan.sh
+
+      - name: Run OWASP Dependency Check
+        run: bash scripts/dependency-check.sh
+
+      - name: Run Trivy filesystem scan
+        run: bash scripts/trivy-scan.sh fs
+
+      - name: Upload Trivy filesystem SARIF
+        if: always() && hashFiles('reports/trivy/trivy-fs.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: reports/trivy/trivy-fs.sarif
+
+      - name: Upload quality and security reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-security-reports
+          path: reports/**
+          if-no-files-found: ignore
+
+  build-and-push:
+    name: Build and Push Image
+    runs-on: ubuntu-latest
+    needs: test-and-scan
+    if: github.event_name != 'pull_request'
+    env:
+      ARTIFACTORY_URL: ${{ secrets.ARTIFACTORY_URL }}
+      ARTIFACTORY_TOKEN: ${{ secrets.ARTIFACTORY_TOKEN }}
+    outputs:
+      image_uri: ${{ steps.image.outputs.image_uri }}
+      image_tag: ${{ steps.image.outputs.image_tag }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_GITHUB_ACTIONS_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to AWS ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Resolve image metadata
+        id: image
+        shell: bash
+        run: |
+          IMAGE_TAG="${{ github.event_name == 'workflow_dispatch' && inputs.image_tag || '' }}"
+          if [ -z "$IMAGE_TAG" ]; then
+            IMAGE_TAG="${GITHUB_SHA::12}"
+          fi
+          IMAGE_URI="${{ steps.login-ecr.outputs.registry }}/${ECR_REPOSITORY}:${IMAGE_TAG}"
+          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "image_uri=${IMAGE_URI}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Docker image
+        run: |
+          docker build --pull \
+            --label org.opencontainers.image.revision="${GITHUB_SHA}" \
+            --label org.opencontainers.image.source="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --tag "${{ steps.image.outputs.image_uri }}" \
+            .
+
+      - name: Run Trivy image scan
+        run: bash scripts/trivy-scan.sh image "${{ steps.image.outputs.image_uri }}"
+
+      - name: Upload Trivy image SARIF
+        if: always() && hashFiles('reports/trivy/trivy-image.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: reports/trivy/trivy-image.sarif
+
+      - name: Push Docker image to AWS ECR
+        run: docker push "${{ steps.image.outputs.image_uri }}"
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
+      - name: Package Helm chart
+        run: |
+          helm lint "${HELM_CHART}" --values "${HELM_CHART}/environments/${TARGET_ENVIRONMENT}.yaml"
+          mkdir -p dist
+          helm package "${HELM_CHART}" --destination dist
+
+      - name: Publish reports and Helm package to JFrog Artifactory
+        if: env.ARTIFACTORY_URL != '' && env.ARTIFACTORY_TOKEN != ''
+        run: bash scripts/publish-artifacts.sh
+
+      - name: Upload image scan and Helm package
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-and-helm-artifacts
+          path: |
+            reports/**
+            dist/**
+          if-no-files-found: ignore
+
+  deploy:
+    name: Deploy to AWS EKS
+    runs-on: ubuntu-latest
+    needs: build-and-push
+    if: github.event_name != 'pull_request'
+    environment:
+      name: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || (github.ref == 'refs/heads/main' && 'staging' || 'dev') }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_GITHUB_ACTIONS_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Update kubeconfig
+        shell: bash
+        env:
+          EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
+        run: |
+          CLUSTER_NAME="${EKS_CLUSTER_NAME:-enterprise-${TARGET_ENVIRONMENT}-eks}"
+          aws eks update-kubeconfig --name "${CLUSTER_NAME}" --region "${AWS_REGION}"
+
+      - name: Deploy with Helm
+        run: |
+          AUTO_ROLLBACK=true bash scripts/deploy-helm.sh \
+            "${DEPLOYMENT_STRATEGY}" \
+            "${{ needs.build-and-push.outputs.image_uri }}" \
+            "${TARGET_ENVIRONMENT}" \
+            "${K8S_NAMESPACE}" \
+            "${HELM_RELEASE}"
+
+  notify:
+    name: Notify
+    runs-on: ubuntu-latest
+    needs:
+      - test-and-scan
+      - build-and-push
+      - deploy
+    if: always()
+    env:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+      SMTP_HOST: ${{ secrets.SMTP_HOST }}
+      SMTP_PORT: ${{ secrets.SMTP_PORT }}
+      SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+      SMTP_FROM: ${{ secrets.SMTP_FROM }}
+      SMTP_TO: ${{ secrets.SMTP_TO }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Slack notification
+        if: env.SLACK_WEBHOOK_URL != ''
+        run: |
+          bash scripts/send-slack.sh "completed" \
+            "Enterprise CI/CD finished for ${GITHUB_REPOSITORY}. test=${{ needs.test-and-scan.result }}, build=${{ needs.build-and-push.result }}, deploy=${{ needs.deploy.result }}, env=${TARGET_ENVIRONMENT}, strategy=${DEPLOYMENT_STRATEGY}."
+
+      - name: Email notification
+        if: env.SMTP_HOST != '' && env.SMTP_TO != ''
+        run: |
+          python scripts/send-email.py \
+            --subject "Enterprise CI/CD completed: ${GITHUB_REPOSITORY}" \
+            --body "Results: test=${{ needs.test-and-scan.result }}, build=${{ needs.build-and-push.result }}, deploy=${{ needs.deploy.result }}. Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
