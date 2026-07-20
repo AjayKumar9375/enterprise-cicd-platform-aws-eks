@@ -1,6 +1,6 @@
 # Architecture
 
-This project keeps the delivery path simple on purpose: source in GitHub, image in ECR, workload in EKS, and Helm as the release record. Jenkins and GitHub Actions are both supported, but they share the same scripts so the important behavior does not drift between CI systems.
+The delivery path is intentionally direct: source in GitHub, image in ECR, workload in EKS, and Helm as the release record. Jenkins and GitHub Actions are both supported, but they share the same scripts so the important behavior does not drift between CI systems.
 
 ## Release Flow
 

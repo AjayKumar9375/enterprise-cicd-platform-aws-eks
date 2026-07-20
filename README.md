@@ -1,63 +1,34 @@
 # Enterprise CI/CD Platform
 
-This repository is a working CI/CD reference for a containerized service running on AWS EKS. It includes both Jenkins and GitHub Actions because many enterprise teams still use Jenkins for internal release control while moving PR checks and branch automation into GitHub.
+A practical CI/CD setup for a containerized service on AWS EKS. It keeps Jenkins and GitHub Actions side by side because that is how many teams migrate: pull request checks move to GitHub first, while release jobs may stay in Jenkins for a while.
 
-The sample app is intentionally small. Its job is to prove the pipeline, Docker build, Helm chart, health checks, and monitoring path before the same structure is pointed at a real service.
+The app in `src/` is deliberately small. It gives the pipeline something real to test, build, scan, deploy, and monitor without hiding the DevOps work behind application code.
 
 ## Repository Layout
 
-```text
-.
-|-- .github/workflows/enterprise-ci-cd.yml
-|-- Jenkinsfile
-|-- Dockerfile
-|-- Makefile
-|-- package.json
-|-- sonar-project.properties
-|-- src/
-|-- test/
-|-- scripts/
-|   |-- dependency-check.sh
-|   |-- deploy-helm.sh
-|   |-- promote-blue-green.sh
-|   |-- promote-canary.sh
-|   |-- publish-artifacts.sh
-|   |-- run-integration-tests.sh
-|   |-- run-unit-tests.sh
-|   |-- send-email.py
-|   |-- send-slack.sh
-|   `-- trivy-scan.sh
-|-- helm/enterprise-app/
-|   |-- Chart.yaml
-|   |-- values.yaml
-|   |-- environments/
-|   `-- templates/
-|-- monitoring/
-|   |-- grafana/cicd-platform-dashboard.json
-|   `-- prometheus/prometheus-rules.yaml
-`-- docs/
-```
+- `.github/workflows/enterprise-ci-cd.yml`: GitHub Actions pipeline.
+- `Jenkinsfile`: Jenkins release pipeline.
+- `scripts/`: shared commands used by both pipelines.
+- `helm/enterprise-app/`: Helm chart and environment values.
+- `monitoring/`: Grafana dashboard and Prometheus alert rules.
+- `src/` and `test/`: small service used to exercise the delivery flow.
 
 ## What Is Covered
 
-- Checkout code
-- Unit and integration tests
-- SonarQube quality checks
-- Trivy filesystem and container image scans
-- OWASP Dependency Check
-- Docker image build
-- Image publish to AWS ECR
+- Unit and integration tests before image build
+- SonarQube, Trivy, and OWASP Dependency Check gates
+- Docker image build and publish to AWS ECR
 - Helm deployment to AWS EKS
 - Rolling, blue/green, and canary deployments
-- Automatic rollback through Helm atomic upgrades
-- Slack and email notifications
+- Helm rollback support
+- Slack and email release notifications
 - Production approval gates
-- Optional report and chart archival in JFrog Artifactory
-- Grafana dashboard and Prometheus alert rules
+- Optional Artifactory upload for reports and chart packages
+- Grafana dashboard and Prometheus rules
 
 ## First Run Locally
 
-Run these before wiring external services. They catch most local mistakes in the app, image build, and chart.
+Run these before connecting AWS, SonarQube, or Artifactory.
 
 ```bash
 npm install
@@ -82,11 +53,11 @@ bash scripts/deploy-helm.sh rolling \
 - Use [`.github/workflows/enterprise-ci-cd.yml`](.github/workflows/enterprise-ci-cd.yml) when GitHub Actions owns the pipeline.
 - Use [`Jenkinsfile`](Jenkinsfile) when Jenkins owns the release job.
 
-Both pipelines call the same scripts under `scripts/`, so the deployment behavior stays consistent.
+Both pipelines call the same scripts under `scripts/`. That keeps test, scan, and deployment behavior consistent.
 
 ## Environment Setup
 
-Before using this in a real account, replace the placeholder values for:
+Before using this in a real account, set your own values for:
 
 - AWS account, region, ECR repository, and EKS cluster names
 - SonarQube URL, token, and project key
@@ -99,7 +70,7 @@ Production approval is handled through GitHub Environments in GitHub Actions and
 
 ## Notes For Adapting This
 
-For a real service, replace `src/` and `test/`, then update the following files:
+For another service, replace `src/` and `test/`, then update:
 
 - `Dockerfile`
 - `scripts/run-unit-tests.sh`
@@ -108,7 +79,7 @@ For a real service, replace `src/` and `test/`, then update the following files:
 - `helm/enterprise-app/values.yaml`
 - Environment values in `helm/enterprise-app/environments/`
 
-The pipeline contract should stay the same: build only after tests and scans pass, push only after the image scan passes, and deploy only after the image is in ECR.
+Keep the release order strict: test first, scan before publish, deploy only after the image is in ECR.
 
 ## More Detail
 
@@ -116,7 +87,4 @@ The pipeline contract should stay the same: build only after tests and scans pas
 - [Setup Guide](docs/setup.md)
 - [Pipeline Stages](docs/pipeline.md)
 - [Deployment Strategies](docs/deployment-strategies.md)
-- [Rollback](docs/rollback.md)
-- [Security Controls](docs/security.md)
-- [Notifications](docs/notifications.md)
-- [Monitoring](docs/monitoring.md)
+- [Operations Runbook](docs/operations.md)

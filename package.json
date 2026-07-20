@@ -1,7 +1,7 @@
 {
   "name": "enterprise-app",
   "version": "1.0.0",
-  "description": "Small service used to validate the CI/CD pipeline end to end.",
+  "description": "Health-check service for exercising the CI/CD pipeline.",
   "main": "src/server.js",
   "private": true,
   "scripts": {

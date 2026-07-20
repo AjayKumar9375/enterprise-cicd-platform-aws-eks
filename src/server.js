@@ -56,7 +56,7 @@ function createServer(options = {}) {
       return jsonResponse(res, 200, {
         service: serviceName,
         version,
-        message: 'Enterprise app is running'
+        message: 'ok'
       });
     }
 
